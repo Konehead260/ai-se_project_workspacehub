@@ -1,8 +1,4 @@
-import type {
-  Project,
-  ProjectWithTaskCount,
-  Task,
-} from "./models";
+import type { Project, ProjectWithTaskCount, Task } from "./models";
 import { buildProjectWithTaskCount } from "../utils/projectMetrics";
 
 export const exampleProject: Project = {
