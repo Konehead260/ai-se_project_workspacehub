@@ -21,9 +21,9 @@ api.interceptors.response.use(
   (response) => response,
   (error: unknown) => {
     const message = axios.isAxiosError<ApiResponse<unknown>>(error)
-      ? error.response?.data?.error?.message ??
+      ? (error.response?.data?.error?.message ??
         error.message ??
-        "Request failed"
+        "Request failed")
       : error instanceof Error
         ? error.message
         : "Request failed";

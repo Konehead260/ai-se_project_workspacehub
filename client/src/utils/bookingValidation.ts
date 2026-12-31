@@ -5,9 +5,7 @@ export interface BookingFormState {
   endsAt: string;
 }
 
-export type BookingFormErrors = Partial<
-  Record<keyof BookingFormState, string>
->;
+export type BookingFormErrors = Partial<Record<keyof BookingFormState, string>>;
 
 export const validateBookingFormState = (
   formState: BookingFormState,
