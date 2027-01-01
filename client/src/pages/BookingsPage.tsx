@@ -4,15 +4,15 @@ import { StatusPanel } from "../components/StatusPanel";
 import { useAuth } from "../hooks/useAuth";
 import { bookingService } from "../services/bookingService";
 import type { Booking } from "../types/models";
+import {
+  validateBookingFormState,
+  type BookingFormErrors,
+  type BookingFormState,
+} from "../utils/bookingValidation";
 import { formatDateTimeInput } from "../utils/date";
 import { canDeleteResources, canEditBooking } from "../utils/permissions";
 
-interface BookingFormState {
-  title: string;
-  description: string;
-  startsAt: string;
-  endsAt: string;
-}
+type BookingFormTouched = Partial<Record<keyof BookingFormState, boolean>>;
 
 const buildBookingFormState = (booking: Booking): BookingFormState => ({
   title: booking.title,
@@ -34,10 +34,17 @@ export const BookingsPage = () => {
     endsAt: "",
   });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [bookingErrors, setBookingErrors] = useState<Record<string, string>>(
     {},
   );
+  const [createTouched, setCreateTouched] = useState<BookingFormTouched>({});
+  const [editTouched, setEditTouched] = useState<
+    Record<string, BookingFormTouched>
+  >({});
+
+  const createFieldErrors = validateBookingFormState(createState);
 
   useEffect(() => {
     const loadBookings = async () => {
@@ -47,7 +54,7 @@ export const BookingsPage = () => {
       }
 
       setLoading(true);
-      setCreateError(null);
+      setLoadError(null);
 
       try {
         const nextBookings = await bookingService.list();
@@ -61,7 +68,7 @@ export const BookingsPage = () => {
           ),
         );
       } catch (loadError) {
-        setCreateError(
+        setLoadError(
           loadError instanceof Error
             ? loadError.message
             : "Unable to load bookings",
@@ -76,6 +83,17 @@ export const BookingsPage = () => {
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setCreateError(null);
+
+    if (Object.keys(createFieldErrors).length > 0) {
+      setCreateTouched({
+        title: true,
+        description: true,
+        startsAt: true,
+        endsAt: true,
+      });
+      return;
+    }
 
     try {
       const booking = await bookingService.create(createState);
@@ -94,6 +112,7 @@ export const BookingsPage = () => {
         startsAt: "",
         endsAt: "",
       });
+      setCreateTouched({});
       setCreateError(null);
     } catch (createError) {
       setCreateError(
@@ -108,22 +127,39 @@ export const BookingsPage = () => {
     bookingId: string,
     field: keyof BookingFormState,
     value: string,
+    initialFormState: BookingFormState,
   ) => {
     setBookingEdits((current) => ({
       ...current,
       [bookingId]: {
-        ...current[bookingId],
+        ...(current[bookingId] ?? initialFormState),
         [field]: value,
       },
     }));
   };
 
-  const handleSave = async (bookingId: string) => {
+  const handleSave = async (
+    bookingId: string,
+    formState: BookingFormState,
+    fieldErrors: BookingFormErrors,
+  ) => {
+    setBookingErrors((current) => ({ ...current, [bookingId]: "" }));
+
+    if (Object.keys(fieldErrors).length > 0) {
+      setEditTouched((current) => ({
+        ...current,
+        [bookingId]: {
+          title: true,
+          description: true,
+          startsAt: true,
+          endsAt: true,
+        },
+      }));
+      return;
+    }
+
     try {
-      const updatedBooking = await bookingService.update(
-        bookingId,
-        bookingEdits[bookingId],
-      );
+      const updatedBooking = await bookingService.update(bookingId, formState);
       setBookings((current) =>
         current.map((booking) =>
           booking._id === bookingId ? updatedBooking : booking,
@@ -133,6 +169,11 @@ export const BookingsPage = () => {
         ...current,
         [bookingId]: buildBookingFormState(updatedBooking),
       }));
+      setEditTouched((current) => {
+        const next = { ...current };
+        delete next[bookingId];
+        return next;
+      });
       setBookingErrors((current) => ({ ...current, [bookingId]: "" }));
     } catch (saveError) {
       setBookingErrors((current) => ({
@@ -180,6 +221,10 @@ export const BookingsPage = () => {
     );
   }
 
+  if (loadError) {
+    return <StatusPanel title="Bookings unavailable" message={loadError} />;
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -189,7 +234,9 @@ export const BookingsPage = () => {
       <section className="grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
         <form
           className="rounded-3xl bg-white p-6 shadow-sm"
-          onSubmit={handleCreate}
+          onSubmit={(event) => {
+            void handleCreate(event);
+          }}
         >
           <h2 className="text-xl font-semibold text-ink">Create booking</h2>
           <div className="mt-4 space-y-4">
@@ -201,9 +248,15 @@ export const BookingsPage = () => {
                   title: event.target.value,
                 }))
               }
+              onBlur={() =>
+                setCreateTouched((current) => ({ ...current, title: true }))
+              }
               placeholder="Booking title"
               value={createState.title}
             />
+            {createTouched.title && createFieldErrors.title ? (
+              <p className="text-sm text-danger">{createFieldErrors.title}</p>
+            ) : null}
             <textarea
               className="min-h-28 w-full rounded-2xl border border-slate-200 transition hover:border-slate-300 px-4 py-3 placeholder:text-[#94A3B880]"
               onChange={(event) =>
@@ -212,9 +265,20 @@ export const BookingsPage = () => {
                   description: event.target.value,
                 }))
               }
+              onBlur={() =>
+                setCreateTouched((current) => ({
+                  ...current,
+                  description: true,
+                }))
+              }
               placeholder="Booking description"
               value={createState.description}
             />
+            {createTouched.description && createFieldErrors.description ? (
+              <p className="text-sm text-danger">
+                {createFieldErrors.description}
+              </p>
+            ) : null}
             <input
               className="w-full rounded-2xl border border-slate-200 transition hover:border-slate-300 px-4 py-3"
               onChange={(event) =>
@@ -223,9 +287,17 @@ export const BookingsPage = () => {
                   startsAt: event.target.value,
                 }))
               }
+              onBlur={() =>
+                setCreateTouched((current) => ({ ...current, startsAt: true }))
+              }
               type="datetime-local"
               value={createState.startsAt}
             />
+            {createTouched.startsAt && createFieldErrors.startsAt ? (
+              <p className="text-sm text-danger">
+                {createFieldErrors.startsAt}
+              </p>
+            ) : null}
             <input
               className="w-full rounded-2xl border border-slate-200 transition hover:border-slate-300 px-4 py-3"
               onChange={(event) =>
@@ -234,9 +306,15 @@ export const BookingsPage = () => {
                   endsAt: event.target.value,
                 }))
               }
+              onBlur={() =>
+                setCreateTouched((current) => ({ ...current, endsAt: true }))
+              }
               type="datetime-local"
               value={createState.endsAt}
             />
+            {createTouched.endsAt && createFieldErrors.endsAt ? (
+              <p className="text-sm text-danger">{createFieldErrors.endsAt}</p>
+            ) : null}
             {createError ? (
               <p className="text-sm text-danger">{createError}</p>
             ) : null}
@@ -252,7 +330,10 @@ export const BookingsPage = () => {
           <ul className="space-y-4">
             {bookings.map((booking) => {
               const canEdit = canEditBooking(user, booking);
-              const formState = bookingEdits[booking._id];
+              const formState =
+                bookingEdits[booking._id] ?? buildBookingFormState(booking);
+              const fieldErrors = validateBookingFormState(formState);
+              const touched = editTouched[booking._id] ?? {};
 
               return (
                 <li key={booking._id}>
@@ -262,10 +343,29 @@ export const BookingsPage = () => {
                         className="rounded-2xl border border-slate-200 transition hover:border-slate-300 px-4 py-3 disabled:bg-slate-100 md:col-span-2"
                         disabled={!canEdit}
                         onChange={(event) =>
-                          handleEdit(booking._id, "title", event.target.value)
+                          handleEdit(
+                            booking._id,
+                            "title",
+                            event.target.value,
+                            formState,
+                          )
                         }
-                        value={formState?.title ?? booking.title}
+                        onBlur={() =>
+                          setEditTouched((current) => ({
+                            ...current,
+                            [booking._id]: {
+                              ...current[booking._id],
+                              title: true,
+                            },
+                          }))
+                        }
+                        value={formState.title}
                       />
+                      {touched.title && fieldErrors.title ? (
+                        <p className="text-sm text-danger md:col-span-2">
+                          {fieldErrors.title}
+                        </p>
+                      ) : null}
                       <textarea
                         className="min-h-24 rounded-2xl border border-slate-200 transition hover:border-slate-300 px-4 py-3 disabled:bg-slate-100 md:col-span-2"
                         disabled={!canEdit}
@@ -274,10 +374,25 @@ export const BookingsPage = () => {
                             booking._id,
                             "description",
                             event.target.value,
+                            formState,
                           )
                         }
-                        value={formState?.description ?? booking.description}
+                        onBlur={() =>
+                          setEditTouched((current) => ({
+                            ...current,
+                            [booking._id]: {
+                              ...current[booking._id],
+                              description: true,
+                            },
+                          }))
+                        }
+                        value={formState.description}
                       />
+                      {touched.description && fieldErrors.description ? (
+                        <p className="text-sm text-danger md:col-span-2">
+                          {fieldErrors.description}
+                        </p>
+                      ) : null}
                       <input
                         className="rounded-2xl border border-slate-200 transition hover:border-slate-300 px-4 py-3 disabled:bg-slate-100"
                         disabled={!canEdit}
@@ -286,26 +401,54 @@ export const BookingsPage = () => {
                             booking._id,
                             "startsAt",
                             event.target.value,
+                            formState,
                           )
                         }
-                        type="datetime-local"
-                        value={
-                          formState?.startsAt ??
-                          formatDateTimeInput(booking.startsAt)
+                        onBlur={() =>
+                          setEditTouched((current) => ({
+                            ...current,
+                            [booking._id]: {
+                              ...current[booking._id],
+                              startsAt: true,
+                            },
+                          }))
                         }
+                        type="datetime-local"
+                        value={formState.startsAt}
                       />
+                      {touched.startsAt && fieldErrors.startsAt ? (
+                        <p className="text-sm text-danger">
+                          {fieldErrors.startsAt}
+                        </p>
+                      ) : null}
                       <input
                         className="rounded-2xl border border-slate-200 transition hover:border-slate-300 px-4 py-3 disabled:bg-slate-100"
                         disabled={!canEdit}
                         onChange={(event) =>
-                          handleEdit(booking._id, "endsAt", event.target.value)
+                          handleEdit(
+                            booking._id,
+                            "endsAt",
+                            event.target.value,
+                            formState,
+                          )
+                        }
+                        onBlur={() =>
+                          setEditTouched((current) => ({
+                            ...current,
+                            [booking._id]: {
+                              ...current[booking._id],
+                              endsAt: true,
+                            },
+                          }))
                         }
                         type="datetime-local"
-                        value={
-                          formState?.endsAt ??
-                          formatDateTimeInput(booking.endsAt)
-                        }
+                        value={formState.endsAt}
                       />
+                      {touched.endsAt && fieldErrors.endsAt ? (
+                        <p className="text-sm text-danger">
+                          {fieldErrors.endsAt}
+                        </p>
+                      ) : null}
                     </div>
                     {bookingErrors[booking._id] ? (
                       <p className="mt-4 text-sm text-danger">
@@ -316,7 +459,9 @@ export const BookingsPage = () => {
                       <button
                         className="rounded-[10px] bg-ink px-4 py-2 text-sm font-medium text-white transition hover:opacity-80 active:opacity-70 disabled:cursor-not-allowed disabled:opacity-50"
                         disabled={!canEdit}
-                        onClick={() => void handleSave(booking._id)}
+                        onClick={() =>
+                          void handleSave(booking._id, formState, fieldErrors)
+                        }
                         type="button"
                       >
                         Save
